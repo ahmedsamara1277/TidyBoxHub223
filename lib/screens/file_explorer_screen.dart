@@ -1,8 +1,8 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:path/path.dart' as p;
-import '../services/selection_manager.dart';
+
+import '../providers/selection_manager.dart';
 import '../services/duplicate_scanner_service.dart';
 import 'duplicate_results_screen.dart';
 
@@ -14,35 +14,73 @@ class FileExplorerScreen extends StatefulWidget {
 }
 
 class _FileExplorerScreenState extends State<FileExplorerScreen> {
-  Directory _currentDir = Directory.current;
-  List<FileSystemEntity> _entities = [];
-  bool _isLoading = false;
+  Directory currentDir = Directory.current;
+  List<FileSystemEntity> items = [];
+  bool isLoading = true;
 
   @override
   void initState() {
     super.initState();
-    _loadDirectory(_currentDir);
+    _loadDirectory(currentDir);
   }
 
   void _loadDirectory(Directory dir) {
-    setState(() => _isLoading = true);
+    setState(() => isLoading = true);
     try {
-      final list = dir.listSync().toList();
-      list.sort((a, b) {
-        if (a is Directory && b is! Directory) return -1;
-        if (a is! Directory && b is Directory) return 1;
-        return p.basename(a.path).toLowerCase().compareTo(p.basename(b.path).toLowerCase());
-      });
+      final list = dir.listSync();
       setState(() {
-        _currentDir = dir;
-        _entities = list;
+        currentDir = dir;
+        items = list;
+        isLoading = false;
       });
     } catch (e) {
+      setState(() => isLoading = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Access error: \$e')),
+        SnackBar(content: Text('Cannot open folder: $e')),
       );
-    } finally {
-      setState(() => _isLoading = false);
+    }
+  }
+
+  void _scanDuplicates() async {
+    final selectionManager = Provider.of<SelectionManager>(context, listen: false);
+    final allFiles = selectionManager.getAllFlattenedFiles();
+
+    if (allFiles.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please select at least one folder or file first!')),
+      );
+      return;
+    }
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const Center(
+        child: Card(
+          child: Padding(
+            padding: EdgeInsets.all(24.0),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                CircularProgressIndicator(),
+                SizedBox(height: 16),
+                Text('Deep Scanning across all subfolders...'),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final duplicates = await DuplicateScannerService.scanDuplicates(allFiles);
+    if (mounted) {
+      Navigator.pop(context); // Close dialog
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => DuplicateResultsScreen(duplicates: duplicates),
+        ),
+      );
     }
   }
 
@@ -52,168 +90,72 @@ class _FileExplorerScreenState extends State<FileExplorerScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(p.basename(_currentDir.path).isEmpty ? _currentDir.path : p.basename(_currentDir.path)),
-        subtitle: Text(_currentDir.path, style: const TextStyle(fontSize: 11, color: Colors.grey)),
+        title: Text(currentDir.path, style: const TextStyle(fontSize: 14)),
+        leading: currentDir.parent.path != currentDir.path
+            ? IconButton(
+                icon: const Icon(Icons.arrow_upward),
+                onPressed: () => _loadDirectory(currentDir.parent),
+              )
+            : null,
         actions: [
-          if (_currentDir.parent.existsSync() && _currentDir.path != _currentDir.parent.path)
-            IconButton(
-              icon: const Icon(Icons.arrow_upward),
-              onPressed: () => _loadDirectory(_currentDir.parent),
-              tooltip: 'Parent Folder',
-            ),
           IconButton(
-            icon: const Icon(Icons.refresh),
-            onPressed: () => _loadDirectory(_currentDir),
+            icon: const Icon(Icons.clear_all),
+            onPressed: selectionManager.clearSelection,
+            tooltip: 'Clear Selection',
           ),
         ],
       ),
-      body: _isLoading
+      body: isLoading
           ? const Center(child: CircularProgressIndicator())
           : ListView.builder(
-              itemCount: _entities.length,
+              itemCount: items.length,
               itemBuilder: (context, index) {
-                final entity = _entities[index];
-                final isDir = entity is Directory;
-                final name = p.basename(entity.path);
-                final isSelected = selectionManager.isSelected(entity.path);
+                final item = items[index];
+                final isSelected = selectionManager.isSelected(item.path);
+                final isDir = item is Directory;
 
-                return CheckboxListTile(
-                  value: isSelected,
-                  title: Text(name, style: TextStyle(fontWeight: isDir ? FontWeight.bold : FontWeight.normal)),
-                  subtitle: Text(entity.path, style: const TextStyle(fontSize: 11)),
-                  secondary: Icon(
+                return ListTile(
+                  leading: Icon(
                     isDir ? Icons.folder : Icons.insert_drive_file,
-                    color: isDir ? Colors.amber : Colors.blueAccent,
+                    color: isDir ? Colors.amber : Colors.blueGrey,
                   ),
-                  onChanged: (_) {
-                    final item = SelectedItem(
-                      path: entity.path,
-                      name: name,
-                      isDirectory: isDir,
-                    );
-                    selectionManager.toggleSelection(item);
+                  title: Text(item.path.split(Platform.pathSeparator).last),
+                  subtitle: isDir ? const Text('Folder') : const Text('File'),
+                  trailing: Checkbox(
+                    value: isSelected,
+                    onChanged: (_) => selectionManager.toggleSelection(item),
+                  ),
+                  onTap: () {
+                    if (isDir) {
+                      _loadDirectory(item as Directory);
+                    } else {
+                      selectionManager.toggleSelection(item);
+                    }
                   },
                 );
               },
             ),
-      bottomNavigationBar: selectionManager.selectedCount > 0
-          ? Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              color: Theme.of(context).colorScheme.surfaceVariant,
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Selected: \${selectionManager.selectedCount} item(s)',
-                          style: const TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                        const Text(
-                          'Maintains state across folders • Prevents duplicates',
-                          style: TextStyle(fontSize: 10, color: Colors.grey),
-                        ),
-                      ],
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
-                    onPressed: () => selectionManager.clearAll(),
-                    tooltip: 'Clear All',
-                  ),
-                  const SizedBox(width: 8),
-                  ElevatedButton.icon(
-                    onPressed: () => _startScan(context, selectionManager),
-                    icon: const Icon(Icons.search),
-                    label: const Text('Scan Duplicates'),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Theme.of(context).colorScheme.primary,
-                      foregroundColor: Colors.white,
-                    ),
-                  ),
-                ],
+      bottomNavigationBar: Container(
+        padding: const EdgeInsets.all(16.0),
+        color: Colors.teal.shade50,
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              'Selected: ${selectionManager.selectedCount}',
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            ),
+            ElevatedButton.icon(
+              onPressed: _scanDuplicates,
+              icon: const Icon(Icons.search),
+              label: const Text('Scan Duplicates'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.teal,
+                foregroundColor: Colors.white,
               ),
-            )
-          : null,
-    );
-  }
-
-  void _startScan(BuildContext context, SelectionManager selectionManager) async {
-    final scanner = Provider.of<DuplicateScannerService>(context, listen: false);
-    final files = selectionManager.getAllFlattenedFiles(recursive: true);
-
-    if (files.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No files found in selected targets.')),
-      );
-      return;
-    }
-
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => _ScanProgressDialog(
-        files: files,
-        scanner: scanner,
-      ),
-    );
-  }
-}
-
-class _ScanProgressDialog extends StatefulWidget {
-  final List<File> files;
-  final DuplicateScannerService scanner;
-
-  const _ScanProgressDialog({required this.files, required this.scanner});
-
-  @override
-  State<_ScanProgressDialog> createState() => _ScanProgressDialogState();
-}
-
-class _ScanProgressDialogState extends State<_ScanProgressDialog> {
-  double _progress = 0;
-  String _status = 'Starting scan...';
-
-  @override
-  void initState() {
-    super.initState();
-    _runScan();
-  }
-
-  void _runScan() async {
-    final results = await widget.scanner.findDuplicates(
-      widget.files,
-      onProgress: (p, s) {
-        setState(() {
-          _progress = p;
-          _status = s;
-        });
-      },
-    );
-
-    if (mounted) {
-      Navigator.of(context).pop();
-      Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => DuplicateResultsScreen(duplicates: results),
+            ),
+          ],
         ),
-      );
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Scanning Files Across Folders...'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          LinearProgressIndicator(value: _progress),
-          const SizedBox(height: 16),
-          Text(_status, style: const TextStyle(fontSize: 12), textAlign: TextAlign.center),
-        ],
       ),
     );
   }

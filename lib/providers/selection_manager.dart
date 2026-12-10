@@ -1,82 +1,51 @@
-import 'dart:collection';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
-
-class SelectedItem {
-  final String path;
-  final String name;
-  final bool isDirectory;
-  final int sizeBytes;
-
-  SelectedItem({
-    required this.path,
-    required this.name,
-    required this.isDirectory,
-    this.sizeBytes = 0,
-  });
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is SelectedItem &&
-          runtimeType == other.runtimeType &&
-          path == other.path;
-
-  @override
-  int get hashCode => path.hashCode;
-}
+import 'package:path/path.dart' as p;
 
 class SelectionManager extends ChangeNotifier {
-  final Map<String, SelectedItem> _selectedMap = LinkedHashMap<String, SelectedItem>();
+  final Map<String, FileSystemEntity> _selectedEntities = {};
 
-  List<SelectedItem> get selectedItems => _selectedMap.values.toList();
-  int get selectedCount => _selectedMap.length;
+  Map<String, FileSystemEntity> get selectedEntities => _selectedEntities;
+  int get selectedCount => _selectedEntities.length;
 
-  bool isSelected(String path) => _selectedMap.containsKey(path);
+  bool isSelected(String path) => _selectedEntities.containsKey(path);
 
-  bool toggleSelection(SelectedItem item) {
-    bool added = false;
-    if (_selectedMap.containsKey(item.path)) {
-      _selectedMap.remove(item.path);
+  void toggleSelection(FileSystemEntity entity) {
+    if (_selectedEntities.containsKey(entity.path)) {
+      _selectedEntities.remove(entity.path);
     } else {
-      _selectedMap[item.path] = item;
-      added = true;
+      _selectedEntities[entity.path] = entity;
     }
     notifyListeners();
-    return added;
   }
 
-  void removeItem(String path) {
-    if (_selectedMap.remove(path) != null) {
-      notifyListeners();
-    }
-  }
-
-  void clearAll() {
-    _selectedMap.clear();
+  void clearSelection() {
+    _selectedEntities.clear();
     notifyListeners();
   }
 
-  List<File> getAllFlattenedFiles({bool recursive = true}) {
-    List<File> files = [];
-    for (var item in _selectedMap.values) {
-      if (item.isDirectory) {
-        final dir = Directory(item.path);
-        if (dir.existsSync()) {
-          final entities = dir.listSync(recursive: recursive, followLinks: false);
-          for (var entity in entities) {
-            if (entity is File) {
-              files.add(entity);
-            }
-          }
-        }
-      } else {
-        final file = File(item.path);
-        if (file.existsSync()) {
-          files.add(file);
-        }
+  List<File> getAllFlattenedFiles() {
+    List<File> allFiles = [];
+    for (var entity in _selectedEntities.values) {
+      if (entity is File) {
+        allFiles.add(entity);
+      } else if (entity is Directory) {
+        _extractFilesRecursively(entity, allFiles);
       }
     }
-    return files;
+    return allFiles;
+  }
+
+  void _extractFilesRecursively(Directory dir, List<File> fileList) {
+    try {
+      final List<FileSystemEntity> entities = dir.listSync(recursive: true, followLinks: false);
+      for (var item in entities) {
+        if (item is File) {
+          fileList.add(item);
+        }
+      }
+    } catch (e) {
+      debugPrint("Error reading directory ${dir.path}: $e");
+    }
   }
 }

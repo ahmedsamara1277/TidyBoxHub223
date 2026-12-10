@@ -1,76 +1,60 @@
 import 'dart:io';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 
 class DuplicateGroup {
   final String hash;
-  final int sizeBytes;
+  final int fileSize;
   final List<File> files;
 
-  DuplicateGroup({
-    required this.hash,
-    required this.sizeBytes,
-    required this.files,
-  });
+  DuplicateGroup({required this.hash, required this.fileSize, required this.files});
 }
 
 class DuplicateScannerService {
-  Future<List<DuplicateGroup>> findDuplicates(
-    List<File> fileList, {
-    void Function(double progress, String status)? onProgress,
-  }) async {
-    final Map<int, List<File>> sizeGroups = {};
-    int total = fileList.length;
-    int count = 0;
-
-    onProgress?.call(0.1, 'Step 1/3: Grouping files by size...');
-    for (var file in fileList) {
+  static Future<List<DuplicateGroup>> scanDuplicates(List<File> files) async {
+    Map<int, List<File>> sizeGroups = {};
+    for (var file in files) {
       try {
-        final length = file.lengthSync();
-        sizeGroups.putIfAbsent(length, () => []).add(file);
-      } catch (_) {}
-      count++;
-      onProgress?.call(0.1 + 0.2 * (count / total), 'Grouping by size...');
-    }
-
-    final List<File> potentialDuplicates = [];
-    sizeGroups.forEach((size, files) {
-      if (files.length > 1) {
-        potentialDuplicates.addAll(files);
-      }
-    });
-
-    onProgress?.call(0.3, 'Step 2/3: Computing SHA-256 hashes...');
-    final Map<String, List<File>> hashGroups = {};
-    count = 0;
-    total = potentialDuplicates.length;
-
-    for (var file in potentialDuplicates) {
-      try {
-        final hash = await _computeFileHash(file);
-        hashGroups.putIfAbsent(hash, () => []).add(file);
-      } catch (_) {}
-      count++;
-      if (total > 0) {
-        onProgress?.call(0.3 + 0.6 * (count / total), 'Hashing: \${file.path}');
+        int length = await file.length();
+        if (length > 0) {
+          sizeGroups.putIfAbsent(length, () => []).add(file);
+        }
+      } catch (e) {
+        debugPrint("Skipping unreadable file: ${file.path}");
       }
     }
 
-    onProgress?.call(0.9, 'Step 3/3: Finalizing report...');
-    final List<DuplicateGroup> duplicates = [];
-    hashGroups.forEach((hash, files) {
-      if (files.length > 1) {
-        final size = files.first.lengthSync();
-        duplicates.add(DuplicateGroup(hash: hash, sizeBytes: size, files: files));
+    List<File> candidateFiles = [];
+    sizeGroups.forEach((size, group) {
+      if (group.length > 1) {
+        candidateFiles.addAll(group);
       }
     });
 
-    onProgress?.call(1.0, 'Scan Complete!');
-    return duplicates;
+    Map<String, List<File>> hashGroups = {};
+    for (var file in candidateFiles) {
+      try {
+        String fileHash = await _calculateSHA256(file);
+        hashGroups.putIfAbsent(fileHash, () => []).add(file);
+      } catch (e) {
+        debugPrint("Error hashing file: ${file.path}");
+      }
+    }
+
+    List<DuplicateGroup> result = [];
+    for (var entry in hashGroups.entries) {
+      if (entry.value.length > 1) {
+        int size = await entry.value.first.length();
+        result.add(DuplicateGroup(hash: entry.key, fileSize: size, files: entry.value));
+      }
+    }
+
+    return result;
   }
 
-  Future<String> _computeFileHash(File file) async {
-    final stream = file.openRead();
-    final digest = await sha256.bind(stream).first;
+  static Future<String> _calculateSHA256(File file) async {
+    var stream = file.openRead();
+    var digest = await sha256.bind(stream).first;
     return digest.toString();
   }
 }

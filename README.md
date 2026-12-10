@@ -1,27 +1,9 @@
-# TidyBoxHub - Cross-Platform Flutter Implementation
+# TidyBoxHub - Flutter Architecture
 
-تطبيق TidyBoxHub الشامل بلغة Dart / Flutter والذي يعمل على **Android, iOS, macOS, Windows, Linux**.
-
-## 🛠️ المميزات الرئيسية المتضمنة:
-1. **الاختيار المتعدد الحقيقي**: اختيار أكثر من ملف أو مجلد.
-2. **الاحتفاظ بالعناصر المحددة**: التحديدات تظل محفوظة حتى عند التنقل بين المجلدات.
-3. **منع التكرار**: استخدام `LinkedHashMap` لمنع إضافة العنصر نفسه مرتين تلقائياً.
-4. **تسطيح المجلدات (Recursive Flattening)**: قراءة وفحص كل المجلدات الفرعية داخل المجلدات المختارة ومقارنة كافة المحتويات معاً في مجمع واحد.
-5. **محرك المقارنة المتعدد المرحلة**:
-   - التجميع حسب الحجم الدقيق بالبايت.
-   - حساب البصمة الرقمية الكاملة `SHA-256`.
-6. **واجهة إدارة مكررات تفاعلية**: إظهار المجموعات المكررة وحجم المساحة الضائعة مع خيار الحذف الآمن.
-
-## 🚀 كيفية التشغيل عبر Terminal:
-```bash
-# 1. التوجه لمجلد المشروع
-cd tidyboxhub_flutter
-
-# 2. تثبيت الحزم المطلوبة
-flutter pub get
-
-# 3. تشغيل التطبيق على المنصة المستهدفة
-flutter run -d macos    # لتشغيل على macOS
-flutter run -d chrome   # لتشغيل على الويب
-flutter run             # لتشغيل على جهاز أندرويد متصل
-```
+## Folder Structure:
+- `lib/main.dart` - App Entry Point
+- `lib/providers/selection_manager.dart` - State Management & Multi-selection
+- `lib/services/duplicate_scanner_service.dart` - SHA-256 Multi-stage Hash Engine
+- `lib/screens/file_explorer_screen.dart` - File Explorer & Tree Viewer UI
+- `lib/screens/duplicate_results_screen.dart` - Duplicates View & Deletion
+- `pubspec.yaml` - Dependencies
